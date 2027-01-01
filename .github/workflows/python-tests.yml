@@ -1,0 +1,19 @@
+name: python-tests
+
+on:
+  pull_request:
+  push:
+    branches: ["**"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run test suite
+        run: python tools/run_tests.py
+      - name: Run scripted scenarios
+        run: python main.py

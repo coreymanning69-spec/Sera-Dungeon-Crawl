@@ -15,6 +15,9 @@ python3 play.py
 # Run simulation scenarios directly (4 scripted combat demos)
 python3 main.py
 
+# Run the automated test suite
+python3 tools/run_tests.py
+
 # Platform launchers
 ./play.sh      # Unix/Linux/Mac
 play.bat        # Windows
@@ -28,34 +31,28 @@ play.bat        # Windows
 
 ```
 .
-├── play.py              # Interactive game entry point (Menu → New Game / Simulation / Quit)
-├── main.py              # Demo script: 3 scripted combat scenarios
+├── play.py              # Interactive game entry point
+├── main.py              # Demo script: 4 scripted combat scenarios
 ├── play.sh              # Unix launcher (auto-detects python3/python)
 ├── play.bat             # Windows launcher
+├── README.md            # Player-facing how to run, mechanics, and tests
 ├── CLAUDE.md            # This file — project docs + Sera's character bible
 ├── sera/                # Core game engine package
-│   ├── __init__.py      # Package marker
 │   ├── weapon.py        # Weapon + Affix dataclasses, damage pipeline
 │   ├── enemy.py         # Enemy class, abilities, annoyance types
 │   ├── combat.py        # Combat resolver (turn loop, damage calc)
 │   ├── interest.py      # Patience engine (Sera's "HP" system)
-│   ├── tags.py          # DamageTag + EnemyVulnerability enums
-│   ├── status.py        # StatusEffect + StatusInstance (debuffs/DoT)
-│   ├── crafting.py      # Crafting materials, weapon modification
+│   ├── unique_items.py  # Unique / artifact combat effects
+│   ├── save.py          # Run save/load, including base stats
 │   ├── encounters.py    # Encounter generator, loot drops, scaling
 │   ├── loader.py        # JSON data loader → game objects
 │   └── ui.py            # ASCII box-drawn UI renderer + pixel UI system
 ├── data/                # JSON configuration (data-driven design)
-│   ├── weapons.json     # 10 base weapons (1-3 base damage, various tags)
-│   ├── affixes.json     # 10 prefix/suffix definitions
-│   └── enemies.json     # 5 enemy archetypes (trash/elite/boss)
-├── docs/                # Design documentation
-│   ├── ui-overlay-system.md   # Pixel UI state machine spec
-│   └── pixel-ui/              # ASCII mockups for overlay screens
-├── tests/               # Test files
-│   └── test_ui_system.py      # UI system tests
-└── scripts/             # Utility scripts
-    └── export_ui_mockups.py   # Regenerate pixel UI mockup files
+│   ├── weapons.json     # Base weapons and named artifacts
+│   ├── affixes.json     # Prefix/suffix definitions
+│   └── enemies.json     # Enemy archetypes
+├── tests/               # Automated tests
+└── tools/run_tests.py   # Stdlib test runner used by CI
 ```
 
 ## Architecture
@@ -143,6 +140,7 @@ Weapons, affixes, and enemies are defined in `data/*.json` and loaded by `sera/l
 - **Transparency**: Every calculation step is shown. No hidden rolls (except dodge chance).
 - **Sera's voice**: All flavor text and quips MUST be written from Sera's perspective. See the **Divine Mythos** section below.
 - **Enemy archetypes**: `trash` (HP ~8), `elite` (HP 25-30), `boss` (HP 40-50). Each has unique vulnerability gates.
+- **Unique weapons**: Named uniques and artifacts can carry more than one combat effect. Resolve every key from `get_unique_effects()`, not only the first.
 
 ## Divine Mythos — Sera's Character Bible
 
@@ -193,16 +191,18 @@ Weapons, affixes, and enemies are defined in `data/*.json` and loaded by `sera/l
 
 ## Testing
 
-There is no automated test suite. Validation is done through:
-- `python3 main.py` — 3 scripted scenarios exercising the damage pipeline, permission system, and boss fights
-- `python3 play.py` → **Simulation Mode** — same scenarios accessible from the main menu
+Validation is done through:
+- `python3 tools/run_tests.py` — automated unit and acceptance checks
+- `python3 main.py` — 4 scripted scenarios exercising the damage pipeline, permission system, boss fights, and elemental counterplay
+- `python3 play.py` → **Combat Lab** — configurable simulations from the main menu
 - Manual playtesting via `python3 play.py` → **New Game**
 
 To verify changes haven't broken core logic, run:
 ```bash
+python3 tools/run_tests.py
 python3 main.py
 ```
-and confirm the 3 scenarios complete without errors and produce sensible output.
+and confirm the suite passes and the 4 scenarios complete without errors.
 
 ## Common Modification Tasks
 

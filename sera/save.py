@@ -12,6 +12,7 @@ from sera.consumables import CONSUMABLE_REGISTRY
 from sera.randomization import RunRNG
 from sera.modes.endless import EndlessProgress
 from sera.npc import NPC_POOL
+from sera.stats import CORE_STAT_ORDER
 
 SAVE_VERSION = REVISION
 DEFAULT_SAVE_PATH = Path("savegame.json")
@@ -62,6 +63,7 @@ def serialize_state(state) -> dict:
             "endless_enemy_hp_bonus_per_wave": state.balance.endless_enemy_hp_bonus_per_wave,
             "endless_player_damage_bonus_per_wave": state.balance.endless_player_damage_bonus_per_wave,
         },
+        "base_stats": dict(state.base_stats.values) if hasattr(state, "base_stats") else {},
     }
 
 
@@ -127,8 +129,23 @@ def deserialize_state(data: dict, state) -> None:
             state.equipment_loadout.equipped[slot] = equipment_map.get(item_name) if item_name else None
 
     balance = data.get("balance", {})
-    state.balance.endless_enemy_hp_bonus_per_wave = balance.get("endless_enemy_hp_bonus_per_wave", 0.0)
-    state.balance.endless_player_damage_bonus_per_wave = balance.get("endless_player_damage_bonus_per_wave", 0)
+    state.balance.endless_enemy_hp_bonus_per_wave = balance.get(
+        "endless_enemy_hp_bonus_per_wave",
+        state.balance.endless_enemy_hp_bonus_per_wave,
+    )
+    state.balance.endless_player_damage_bonus_per_wave = balance.get(
+        "endless_player_damage_bonus_per_wave",
+        state.balance.endless_player_damage_bonus_per_wave,
+    )
+
+    saved_stats = data.get("base_stats", {})
+    if isinstance(saved_stats, dict) and hasattr(state, "base_stats"):
+        for key in CORE_STAT_ORDER:
+            if key in saved_stats:
+                try:
+                    state.base_stats.values[key] = int(saved_stats[key])
+                except (TypeError, ValueError):
+                    continue
 
 
 def save_to_file(path: Path | str, state) -> Path:
