@@ -65,7 +65,15 @@ from sera.training import (
     execute_training_batch,
     execute_training_scenario,
 )
-from sera.unique_items import get_unique_effect_key
+from sera.unique_items import (
+    UniqueCombatTracker,
+    apply_unique_damage_modifiers,
+    consume_immunity_void,
+    consume_turn_surge,
+    note_unique_dodge,
+    roll_turn_surge,
+    unique_effect_keys,
+)
 from sera.npc import NamedNPC, roll_npc_for_floor
 
 
@@ -262,8 +270,10 @@ SIMULATION_SEED = 1337
 
 @dataclass
 class BalanceTweaks:
+    # Encounter generation already scales endless enemy HP. Keep the extra
+    # overlay at 0 so waves are not double-scaled. Player damage still ramps.
     endless_enemy_hp_bonus_per_wave: float = 0.0
-    endless_player_damage_bonus_per_wave: int = 0
+    endless_player_damage_bonus_per_wave: int = 1
 
 
 
@@ -517,6 +527,7 @@ class GameState:
         self.tower_defense_history: list[dict] = []
         self.current_npc: NamedNPC | None = None
         self.starting_weapon_slots: int = self.meta.starting_weapon_slots()
+        self.unique_combat: UniqueCombatTracker = UniqueCombatTracker()
 
     @property
     def healing_flasks(self) -> int:
@@ -955,6 +966,9 @@ def run_combat(state: GameState, enemies: list[Enemy]) -> bool:
     immune_streak = 0
     if not hasattr(state, "combat_menu_collapsed"):
         state.combat_menu_collapsed = False
+    if not hasattr(state, "unique_combat"):
+        state.unique_combat = UniqueCombatTracker()
+    state.unique_combat.reset()
 
     while True:
         try:
@@ -1102,6 +1116,21 @@ def run_combat(state: GameState, enemies: list[Enemy]) -> bool:
             else:
                 immune_streak = 0
                 combat_log.append(f"Attacked {target.name} with {state.equipped_weapon.display_name}.")
+                if consume_turn_surge(state.unique_combat):
+                    surge_alive = [enemy for enemy in enemies if enemy.current_hp > 0]
+                    if surge_alive:
+                        surge_target = surge_alive[0]
+                        print(f'\n  TURN SURGE: Extra strike at {surge_target.name}!')
+                        _resolve_player_attack(
+                            state,
+                            state.equipped_weapon,
+                            surge_target,
+                            interest,
+                            state.final_stats,
+                            state.run_stats,
+                            allow_turn_surge=False,
+                        )
+                        combat_log.append(f"Turn Surge: bonus attack on {surge_target.name}.")
             pause()
 
             if interest.game_over:
@@ -1249,33 +1278,51 @@ def _do_inspect(alive, combat_turn, enemies, interest, state):
     print(ui.render_combat_hud(combat_turn, state.equipped_weapon, enemies, interest, state.final_stats, state.healing_flasks, state.auto_battle_turns))
 
 
-def _resolve_player_attack(state: "GameState", weapon: Weapon, target: Enemy, interest: InterestManager, stats: PlayerStats, run_stats: RunStats | None = None) -> dict[str, object]:
+def _resolve_player_attack(
+    state: "GameState",
+    weapon: Weapon,
+    target: Enemy,
+    interest: InterestManager,
+    stats: PlayerStats,
+    run_stats: RunStats | None = None,
+    *,
+    allow_turn_surge: bool = True,
+) -> dict[str, object]:
     """Full attack resolution with dodge, permission, interrupt, damage."""
+
+    unique_keys = unique_effect_keys(weapon.name)
+    tracker = getattr(state, "unique_combat", None)
+    if tracker is None:
+        tracker = UniqueCombatTracker()
+        state.unique_combat = tracker
 
     # --- Permission Check ---
     if not target.check_permission(weapon.all_tags):
-        missing_tag = target.missing_tag_hint()
-        print(f'  Sera attacks {target.name} with {weapon.display_name}...')
-        if missing_tag:
-            print(f'  IMMUNE. Missing tag: [{missing_tag}]')
+        if consume_immunity_void(tracker, unique_keys):
+            print(f'  {weapon.display_name} ignores the immunity. Once.')
         else:
-            print('  IMMUNE. Weapon lacks required tag.')
-        print(f'  Sera: {sera_quip(IMMUNE_QUIPS)}')
-        ann_log = interest.take_annoyance(5, f"{target.name} is immune")
-        for line in ann_log:
-            print(f"  {line.strip()}")
-        state.analytics.record_combat_event(
-            kind="player_attack",
-            floor_or_wave=state.floor,
-            turn=interest.turn_number,
-            enemy_name=target.name,
-            weapon_name=weapon.display_name,
-            attempted_damage=0,
-            actual_damage=0,
-            outcome="immune",
-            required_tag=missing_tag,
-        )
-        return {"immune": True, "required_tag": missing_tag}
+            missing_tag = target.missing_tag_hint()
+            print(f'  Sera attacks {target.name} with {weapon.display_name}...')
+            if missing_tag:
+                print(f'  IMMUNE. Missing tag: [{missing_tag}]')
+            else:
+                print('  IMMUNE. Weapon lacks required tag.')
+            print(f'  Sera: {sera_quip(IMMUNE_QUIPS)}')
+            ann_log = interest.take_annoyance(5, f"{target.name} is immune")
+            for line in ann_log:
+                print(f"  {line.strip()}")
+            state.analytics.record_combat_event(
+                kind="player_attack",
+                floor_or_wave=state.floor,
+                turn=interest.turn_number,
+                enemy_name=target.name,
+                weapon_name=weapon.display_name,
+                attempted_damage=0,
+                actual_damage=0,
+                outcome="immune",
+                required_tag=missing_tag,
+            )
+            return {"immune": True, "required_tag": missing_tag}
 
     # --- Miss Chance (based on low Patience) ---
     patience_ratio = interest.current_patience / interest.max_patience
@@ -1306,6 +1353,7 @@ def _resolve_player_attack(state: "GameState", weapon: Weapon, target: Enemy, in
         ui.refresh()
         print(ui.render_dodge(target.name))
         interest._drain(2, "Dodge")
+        note_unique_dodge(tracker, unique_keys)
         state.analytics.record_combat_event(
             kind="player_attack",
             floor_or_wave=state.floor,
@@ -1326,8 +1374,7 @@ def _resolve_player_attack(state: "GameState", weapon: Weapon, target: Enemy, in
         print(f"  Sera: {sera_quip(INTERRUPT_QUIPS)}")
         pause()
 
-    unique_effect = get_unique_effect_key(weapon.name)
-    if unique_effect == "first_blood" and target.times_hit == 0:
+    if "first_blood" in unique_keys and target.times_hit == 0:
         interest._restore(1)
 
     damage, steps = weapon.calculate_damage(target)
@@ -1339,6 +1386,7 @@ def _resolve_player_attack(state: "GameState", weapon: Weapon, target: Enemy, in
         steps.append(f"  + {stat_bonus} (stats: STR/AP) = {pre_stat + stat_bonus}")
     else:
         damage = apply_damage_policy(damage, DEFAULT_DAMAGE_POLICY, state.endless.wave)
+    damage = apply_unique_damage_modifiers(damage, steps, tracker, unique_keys)
     steps.append(f"Final: {damage}")
     hp_before = target.current_hp
     actual, dead = target.take_damage(damage)
@@ -1368,9 +1416,12 @@ def _resolve_player_attack(state: "GameState", weapon: Weapon, target: Enemy, in
         if excess > 0:
             if run_stats:
                 run_stats.record_overkill(excess)
-            if unique_effect == "stagger_spike":
+            if "stagger_spike" in unique_keys:
                 interest._restore(1)
         print(ui.render_kill_report(target.name, kill_log))
+        if allow_turn_surge and roll_turn_surge(tracker, unique_keys):
+            print('  Sera: "Again. Immediately."')
+            interest._restore(1)
 
     state.analytics.record_combat_event(
         kind="player_attack",
@@ -1439,8 +1490,14 @@ def _run_auto_battle_burst(state: GameState, enemies: list[Enemy], max_turns: in
             sprite_frame = animator.next_frame()
 
             weapon = state.equipped_weapon
+            unique_keys = unique_effect_keys(weapon.name)
+            if not hasattr(state, "unique_combat"):
+                state.unique_combat = UniqueCombatTracker()
+            tracker = state.unique_combat
             event_text = ""
-            if not target.check_permission(weapon.all_tags):
+            hp_before = target.current_hp
+            surge_kill = False
+            if not target.check_permission(weapon.all_tags) and not consume_immunity_void(tracker, unique_keys):
                 immune_streak += 1
                 missing = target.missing_tag_hint()
                 state.analytics.record_combat_event(
@@ -1462,14 +1519,54 @@ def _run_auto_battle_burst(state: GameState, enemies: list[Enemy], max_turns: in
                 actual = 0
                 dead = False
                 damage = 0
+            elif target.try_dodge():
+                immune_streak = 0
+                note_unique_dodge(tracker, unique_keys)
+                interest._drain(2, "Dodge")
+                actual = 0
+                dead = False
+                damage = 0
+                event_text = f"{target.name} dodged."
             else:
                 immune_streak = 0
-                damage, _steps = weapon.calculate_damage(target)
-                damage = apply_damage_policy(damage + stats.attack_bonus(), DEFAULT_DAMAGE_POLICY, state.endless.wave)
+                if "first_blood" in unique_keys and target.times_hit == 0:
+                    interest._restore(1)
+                damage, steps = weapon.calculate_damage(target)
+                endless_bonus = state.balance.endless_player_damage_bonus_per_wave * max(0, state.endless.wave - 1)
+                damage = apply_damage_policy(
+                    damage + stats.attack_bonus() + endless_bonus,
+                    DEFAULT_DAMAGE_POLICY,
+                    state.endless.wave,
+                )
+                damage = apply_unique_damage_modifiers(damage, steps, tracker, unique_keys)
                 hp_before = target.current_hp
                 actual, dead = target.take_damage(damage)
                 total_damage_dealt += actual
                 state.run_stats.record_damage(actual)
+                if dead and roll_turn_surge(tracker, unique_keys):
+                    interest._restore(1)
+                    consume_turn_surge(tracker)
+                    surge_alive = [enemy for enemy in enemies if enemy.current_hp > 0]
+                    if surge_alive:
+                        surge_target = surge_alive[0]
+                        surge_damage, surge_steps = weapon.calculate_damage(surge_target)
+                        surge_damage = apply_damage_policy(
+                            surge_damage + stats.attack_bonus() + endless_bonus,
+                            DEFAULT_DAMAGE_POLICY,
+                            state.endless.wave,
+                        )
+                        surge_damage = apply_unique_damage_modifiers(surge_damage, surge_steps, tracker, unique_keys)
+                        surge_hp_before = surge_target.current_hp
+                        surge_actual, surge_dead = surge_target.take_damage(surge_damage)
+                        total_damage_dealt += surge_actual
+                        state.run_stats.record_damage(surge_actual)
+                        actual += surge_actual
+                        if surge_dead:
+                            interest.register_kill(surge_target.name, surge_damage, surge_hp_before)
+                            surge_kill = True
+                            event_text = f"Turn Surge removed {surge_target.name}."
+                        else:
+                            event_text = f"Turn Surge hit {surge_target.name}."
 
             for affix in [weapon.prefix, weapon.suffix, weapon.set_bonus]:
                 if affix and affix.inflicts_status:
@@ -1481,7 +1578,14 @@ def _run_auto_battle_burst(state: GameState, enemies: list[Enemy], max_turns: in
                 interest.register_kill(target.name, damage, hp_before)
                 turn_kills += 1
                 total_kills += 1
-                event_text = f"{target.name} removed from play."
+                excess = max(0, damage - hp_before)
+                if excess > 0 and "stagger_spike" in unique_keys:
+                    interest._restore(1)
+                if not event_text:
+                    event_text = f"{target.name} removed from play."
+            if surge_kill:
+                turn_kills += 1
+                total_kills += 1
 
             reduction, resistance, resistances = _build_defense_profile(state, stats)
             for enemy in [e for e in enemies if e.current_hp > 0]:

@@ -25,7 +25,8 @@ You are auditing **SERA: ENDLESS ENGAGEMENT** for coherence, stability, and loop
 2. **Scenario logic checks**
    - Run:
      - `python3 main.py`
-     - `python3 -c "from main import run_scenario_1, run_scenario_2, run_scenario_3; run_scenario_1(verbose=False); run_scenario_2(verbose=False); run_scenario_3(verbose=False); print('OK')"`
+     - `python3 -c "from main import run_scenario_1, run_scenario_2, run_scenario_3, run_scenario_4; run_scenario_1(verbose=False); run_scenario_2(verbose=False); run_scenario_3(verbose=False); run_scenario_4(verbose=False); print('OK')"`
+     - `python3 tools/run_tests.py`
 3. **Content loading sanity**
    - Run:
      - `python3 -c "from sera.loader import load_weapons, load_enemies, load_affixes; print(len(load_weapons()), 'weapons', len(load_enemies()), 'enemies', len(load_affixes()), 'affixes')"`

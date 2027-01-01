@@ -9,8 +9,11 @@ python3 play.py
 # Run simulation scenarios (validates core logic)
 python3 main.py
 
+# Run the automated test suite
+python3 tools/run_tests.py
+
 # Verify nothing is broken after changes
-python3 -c "from main import run_scenario_1, run_scenario_2, run_scenario_3; run_scenario_1(verbose=False); run_scenario_2(verbose=False); run_scenario_3(verbose=False); print('OK')"
+python3 -c "from main import run_scenario_1, run_scenario_2, run_scenario_3, run_scenario_4; run_scenario_1(verbose=False); run_scenario_2(verbose=False); run_scenario_3(verbose=False); run_scenario_4(verbose=False); print('OK')"
 ```
 
 **No dependencies. No build step. No virtual environment.** Standard library only.
@@ -23,7 +26,7 @@ After ANY code change, run:
 python3 main.py
 ```
 
-All 3 scenarios must complete without errors. Check the output makes sense (damage numbers, patience changes, kill counts).
+All 4 scenarios must complete without errors. Check the output makes sense (damage numbers, patience changes, kill counts). Also run `python3 tools/run_tests.py`.
 
 For targeted validation:
 
@@ -53,11 +56,13 @@ sera/            ← Core engine
   crafting.py    ← CraftingMaterial, apply_material()
   loader.py      ← JSON → game objects
   encounters.py  ← Floor encounter generation, loot drops
+  unique_items.py ← Unique / artifact combat effects
+  save.py        ← Run save/load, including base stats
   ui.py          ← All ASCII rendering + pixel UI overlay system
 data/            ← JSON content files
-  weapons.json   ← 10 base weapons
-  affixes.json   ← 10 prefix/suffix definitions
-  enemies.json   ← 5 enemy archetypes
+  weapons.json   ← Base weapons and named artifacts
+  affixes.json   ← Prefix/suffix definitions
+  enemies.json   ← Enemy archetypes
 ```
 
 ## Key Patterns
@@ -146,7 +151,7 @@ Always `copy.deepcopy()` enemies and weapons before combat or loot generation. T
 | `sera/encounters.py` | `generate_encounter()` builds enemy groups by floor. `generate_loot_weapon()` creates drops. |
 | `sera/ui.py` | All rendering. Box primitives + composite screen renderers. Also has pixel UI overlay classes. |
 | `play.py` | Interactive game loop. `GameState`, `RunStats`, combat input handling, simulation mode, menus. |
-| `main.py` | 3 scripted scenarios. Each returns structured dict. Can run verbose (standalone) or silent (UI). |
+| `main.py` | 4 scripted scenarios. Each returns structured dict. Can run verbose (standalone) or silent (UI). |
 
 ## Style Rules
 

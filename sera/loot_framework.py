@@ -47,6 +47,23 @@ class WeaponPoolManager:
                 self.legendary_pool.append(legendary)
                 self.legendary_progress[legendary.name] = LegendaryWeaponProgress(legendary.name)
 
+            # Named Prime uniques are profiles, not always present in weapons.json.
+            existing = {weapon.name for weapon in self.legendary_pool}
+            for profile_name in UNIQUE_ITEM_PROFILES:
+                if not profile_name.endswith(" Prime") or profile_name in existing:
+                    continue
+                base_name = profile_name[: -len(" Prime")]
+                template = next((weapon for weapon in self.base_pool if weapon.name == base_name), None)
+                if template is None:
+                    continue
+                legendary = copy.deepcopy(template)
+                legendary.name = profile_name
+                legendary.base_damage = min(3, legendary.base_damage + 1)
+                legendary.is_unique = True
+                self.legendary_pool.append(legendary)
+                self.legendary_progress[legendary.name] = LegendaryWeaponProgress(legendary.name)
+                existing.add(profile_name)
+
     def generate_starting_weapon(self) -> Weapon:
         weapon = copy.deepcopy(self.rng.choice(self.base_pool))
         if weapon.is_unique:

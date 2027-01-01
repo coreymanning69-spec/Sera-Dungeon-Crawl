@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
 
 from sera.weapon import Affix
+
+TURN_SURGE_CHANCE = 0.10
+DAMAGE_BLOOM_EVERY = 3
+DAMAGE_BLOOM_MULTIPLIER = 1.25
+DUELIST_STRIDE_BONUS = 2
 
 
 @dataclass(frozen=True)
@@ -184,5 +190,84 @@ def get_unique_effect_key(weapon_name: str) -> str | None:
     return effects[0].key if effects else None
 
 
+def unique_effect_keys(weapon_name: str) -> set[str]:
+    """Return every unique-effect key on a weapon, not just the first."""
+    return {effect.key for effect in get_unique_effects(weapon_name)}
+
+
 def is_unique_weapon_name(weapon_name: str) -> bool:
     return weapon_name in UNIQUE_ITEM_PROFILES
+
+
+@dataclass
+class UniqueCombatTracker:
+    """Per-combat state for unique weapon effects."""
+
+    bloom_hits: int = 0
+    duelist_stride_primed: bool = False
+    turn_surge_ready: bool = False
+    immunity_void_available: bool = True
+
+    def reset(self) -> None:
+        self.bloom_hits = 0
+        self.duelist_stride_primed = False
+        self.turn_surge_ready = False
+        self.immunity_void_available = True
+
+
+def consume_immunity_void(tracker: UniqueCombatTracker, keys: set[str]) -> bool:
+    """Spend the once-per-combat immunity ignore, if the weapon has it."""
+    if "immunity_void" not in keys or not tracker.immunity_void_available:
+        return False
+    tracker.immunity_void_available = False
+    return True
+
+
+def note_unique_dodge(tracker: UniqueCombatTracker, keys: set[str]) -> None:
+    if "duelist_stride" in keys:
+        tracker.duelist_stride_primed = True
+
+
+def apply_unique_damage_modifiers(
+    damage: int,
+    steps: list[str],
+    tracker: UniqueCombatTracker,
+    keys: set[str],
+) -> int:
+    """Apply duelist stride and damage bloom after the base damage pipeline."""
+    if "duelist_stride" in keys and tracker.duelist_stride_primed:
+        tracker.duelist_stride_primed = False
+        damage += DUELIST_STRIDE_BONUS
+        steps.append(f"  + {DUELIST_STRIDE_BONUS} (Duelist's Stride) = {damage}")
+
+    if "damage_bloom" in keys:
+        tracker.bloom_hits += 1
+        if tracker.bloom_hits % DAMAGE_BLOOM_EVERY == 0:
+            bloomed = int(damage * DAMAGE_BLOOM_MULTIPLIER)
+            steps.append(
+                f"  x {DAMAGE_BLOOM_MULTIPLIER} (Damage Bloom, hit #{tracker.bloom_hits}) = {bloomed}"
+            )
+            damage = bloomed
+    return damage
+
+
+def roll_turn_surge(
+    tracker: UniqueCombatTracker,
+    keys: set[str],
+    rng: random.Random | None = None,
+) -> bool:
+    """10% chance after a kill to ready an immediate extra strike."""
+    if "turn_surge" not in keys:
+        return False
+    roller = rng.random if rng is not None else random.random
+    if roller() < TURN_SURGE_CHANCE:
+        tracker.turn_surge_ready = True
+        return True
+    return False
+
+
+def consume_turn_surge(tracker: UniqueCombatTracker) -> bool:
+    if not tracker.turn_surge_ready:
+        return False
+    tracker.turn_surge_ready = False
+    return True
